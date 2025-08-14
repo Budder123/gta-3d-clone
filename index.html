@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Retro 3D Driver</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #222;
+            font-family: 'Courier New', Courier, monospace;
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+        canvas {
+            display: block;
+        }
+        #ui-container {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            padding: 15px;
+            background-color: rgba(0, 0, 0, 0.7);
+            border: 2px solid #ff00ff;
+            border-radius: 8px;
+            box-shadow: 0 0 15px rgba(255, 0, 255, 0.5);
+        }
+        h1 {
+            margin: 0 0 10px 0;
+            font-size: 1.5em;
+            color: #00ffff;
+            text-shadow: 0 0 5px #00ffff;
+        }
+        p {
+            margin: 0;
+            font-size: 1em;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="ui-container">
+            <h1>Retro 3D Driver</h1>
+            <p>Use W/A/S/D or Arrow Keys to drive.</p>
+        </div>
+        <canvas id="game-canvas"></canvas>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // --- SCENE SETUP ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x333333);
+        const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('game-canvas'), antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+
+        // --- CAMERA ---
+        // Top-down perspective camera
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const cameraHeight = 40;
+        camera.position.set(0, cameraHeight, 0);
+        camera.lookAt(0, 0, 0);
+
+        // --- LIGHTING ---
+        // Soft ambient light for general illumination
+        const ambientLight = new THREE.AmbientLight(0x404040, 2);
+        scene.add(ambientLight);
+
+        // Directional light to cast shadows
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 2);
+        directionalLight.position.set(50, 50, 25);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.camera.top = 50;
+        directionalLight.shadow.camera.bottom = -50;
+        directionalLight.shadow.camera.left = -50;
+        directionalLight.shadow.camera.right = 50;
+        scene.add(directionalLight);
+
+        // --- PLAYER CAR ---
+        const car = new THREE.Group();
+        // Car body
+        const carBodyGeometry = new THREE.BoxGeometry(2, 1, 4);
+        const carBodyMaterial = new THREE.MeshStandardMaterial({ color: 0xff0000, roughness: 0.5 });
+        const carBody = new THREE.Mesh(carBodyGeometry, carBodyMaterial);
+        carBody.castShadow = true;
+        carBody.receiveShadow = true;
+        car.add(carBody);
+
+        // Car cabin
+        const carCabinGeometry = new THREE.BoxGeometry(1.8, 0.8, 2);
+        const carCabinMaterial = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.5 });
+        const carCabin = new THREE.Mesh(carCabinGeometry, carCabinMaterial);
+        carCabin.position.set(0, 0.9, -0.5);
+        carCabin.castShadow = true;
+        car.add(carCabin);
+        scene.add(car);
+
+        // Car physics properties
+        const carPhysics = {
+            speed: 0,
+            maxSpeed: 1.2,
+            acceleration: 0.04,
+            friction: 0.98, // Multiplier to slow down the car
+            turnSpeed: 0.04
+        };
+
+        // --- GAME WORLD ---
+        const worldSize = 200;
+        const buildings = [];
+
+        // Ground plane
+        const groundGeometry = new THREE.PlaneGeometry(worldSize, worldSize);
+        const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, side: THREE.DoubleSide });
+        const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // Create buildings
+        const buildingGeometry = new THREE.BoxGeometry(1, 1, 1);
+        const buildingMaterial = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.8 });
+        const buildingCount = 150;
+        const mapBounds = worldSize / 2 - 10;
+
+        for (let i = 0; i < buildingCount; i++) {
+            const building = new THREE.Mesh(buildingGeometry.clone(), buildingMaterial.clone());
+            
+            // Random size
+            building.scale.x = Math.random() * 8 + 5;
+            building.scale.z = Math.random() * 8 + 5;
+            building.scale.y = Math.random() * 20 + 8; // Height
+
+            // Random position, avoiding the center spawn area
+            let posFound = false;
+            while(!posFound) {
+                building.position.x = (Math.random() - 0.5) * worldSize;
+                building.position.z = (Math.random() - 0.5) * worldSize;
+                if (Math.abs(building.position.x) > 10 || Math.abs(building.position.z) > 10) {
+                    posFound = true;
+                }
+            }
+            
+            building.position.y = building.scale.y / 2; // Sit on the ground
+            
+            building.castShadow = true;
+            building.receiveShadow = true;
+
+            scene.add(building);
+            buildings.push(building);
+        }
+
+        // --- CONTROLS ---
+        const keys = {};
+        document.addEventListener('keydown', (e) => keys[e.code] = true);
+        document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+        // --- COLLISION DETECTION ---
+        const carBox = new THREE.Box3();
+        const buildingBoxes = buildings.map(b => new THREE.Box3().setFromObject(b));
+
+        function checkCollisions() {
+            carBox.setFromObject(car);
+            for (const box of buildingBoxes) {
+                if (carBox.intersectsBox(box)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // --- GAME LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // --- Car Movement Logic ---
+            const lastPosition = car.position.clone();
+            const lastRotation = car.rotation.clone();
+
+            // Acceleration and deceleration
+            if (keys['ArrowUp'] || keys['KeyW']) {
+                carPhysics.speed += carPhysics.acceleration;
+            }
+            if (keys['ArrowDown'] || keys['KeyS']) {
+                carPhysics.speed -= carPhysics.acceleration;
+            }
+            
+            // Apply friction
+            carPhysics.speed *= carPhysics.friction;
+
+            // Clamp speed
+            carPhysics.speed = Math.max(-carPhysics.maxSpeed / 2, Math.min(carPhysics.maxSpeed, carPhysics.speed));
+
+            // Turning (only when moving)
+            if (Math.abs(carPhysics.speed) > 0.01) {
+                const turnDirection = (keys['ArrowLeft'] || keys['KeyA']) ? 1 : ((keys['ArrowRight'] || keys['KeyD']) ? -1 : 0);
+                car.rotation.y += turnDirection * carPhysics.turnSpeed * Math.sign(carPhysics.speed);
+            }
+
+            // Update car position based on its direction and speed
+            car.position.x -= Math.sin(car.rotation.y) * carPhysics.speed;
+            car.position.z -= Math.cos(car.rotation.y) * carPhysics.speed;
+
+            // --- Collision Handling ---
+            if (checkCollisions()) {
+                // If a collision is detected, revert to the last safe position/rotation
+                car.position.copy(lastPosition);
+                car.rotation.copy(lastRotation);
+                carPhysics.speed = 0; // Stop the car on impact
+            }
+            
+            // --- World Boundaries ---
+            car.position.x = Math.max(-mapBounds, Math.min(mapBounds, car.position.x));
+            car.position.z = Math.max(-mapBounds, Math.min(mapBounds, car.position.z));
+
+
+            // --- Camera Follow Logic ---
+            // The camera should follow the car from directly above
+            camera.position.x = car.position.x;
+            camera.position.z = car.position.z + 5; // Slight offset to keep the car in view
+            camera.position.y = car.position.y + cameraHeight;
+            
+            // The camera should look at the car's position
+            camera.lookAt(car.position);
+
+            // Render the scene
+            renderer.render(scene, camera);
+        }
+
+        // --- RESIZE HANDLING ---
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Start the game loop
+        animate();
+    </script>
+</body>
+</html>
