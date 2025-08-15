@@ -55,12 +55,26 @@
         <canvas id="game-canvas"></canvas>
     </div>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
     <script>
         // --- SCENE SETUP ---
         const scene = new THREE.Scene();
-        scene.background = new THREE.Color(0x333333);
         const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('game-canvas'), antialias: true });
+
+        // Skybox
+        const loader = new THREE.CubeTextureLoader();
+        const texture = loader.load([
+            'https://raw.githubusercontent.com/DalSoft/Three.js-examples/master/images/dawnmountain-xpos.png',
+            'https://raw.githubusercontent.com/DalSoft/Three.js-examples/master/images/dawnmountain-xneg.png',
+            'https://raw.githubusercontent.com/DalSoft/Three.js-examples/master/images/dawnmountain-ypos.png',
+            'https://raw.githubusercontent.com/DalSoft/Three.js-examples/master/images/dawnmountain-yneg.png',
+            'https://raw.githubusercontent.com/DalSoft/Three.js-examples/master/images/dawnmountain-zpos.png',
+            'https://raw.githubusercontent.com/DalSoft/Three.js-examples/master/images/dawnmountain-zneg.png',
+        ]);
+        scene.background = texture;
         renderer.setSize(window.innerWidth, window.innerHeight);
         renderer.shadowMap.enabled = true;
 
@@ -70,6 +84,17 @@
         const cameraHeight = 40;
         camera.position.set(0, cameraHeight, 0);
         camera.lookAt(0, 0, 0);
+
+        // --- POST-PROCESSING ---
+        const composer = new THREE.EffectComposer(renderer);
+        const renderPass = new THREE.RenderPass(scene, camera);
+        composer.addPass(renderPass);
+
+        const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloomPass.threshold = 0;
+        bloomPass.strength = 1.0;
+        bloomPass.radius = 0.5;
+        composer.addPass(bloomPass);
 
         // --- LIGHTING ---
         // Soft ambient light for general illumination
@@ -105,7 +130,6 @@
         car.add(carCabin);
         scene.add(car);
 
-        // Car physics properties
         const carPhysics = {
             speed: 0,
             maxSpeed: 1.2,
@@ -115,8 +139,12 @@
         };
 
         // --- GAME WORLD ---
-        const worldSize = 200;
         const buildings = [];
+        const gridSize = 10;
+        const roadWidth = 15;
+        const blockWidth = 35;
+        const worldSize = gridSize * (blockWidth + roadWidth) - roadWidth;
+        const mapBounds = worldSize / 2 - 10;
 
         // Ground plane
         const groundGeometry = new THREE.PlaneGeometry(worldSize, worldSize);
@@ -126,38 +154,44 @@
         ground.receiveShadow = true;
         scene.add(ground);
 
-        // Create buildings
+        // Create buildings in a grid layout
         const buildingGeometry = new THREE.BoxGeometry(1, 1, 1);
         const buildingMaterial = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.8 });
-        const buildingCount = 150;
-        const mapBounds = worldSize / 2 - 10;
 
-        for (let i = 0; i < buildingCount; i++) {
-            const building = new THREE.Mesh(buildingGeometry.clone(), buildingMaterial.clone());
-            
-            // Random size
-            building.scale.x = Math.random() * 8 + 5;
-            building.scale.z = Math.random() * 8 + 5;
-            building.scale.y = Math.random() * 20 + 8; // Height
+        const halfGrid = gridSize / 2;
+        const offset = (blockWidth + roadWidth) / 2;
 
-            // Random position, avoiding the center spawn area
-            let posFound = false;
-            while(!posFound) {
-                building.position.x = (Math.random() - 0.5) * worldSize;
-                building.position.z = (Math.random() - 0.5) * worldSize;
-                if (Math.abs(building.position.x) > 10 || Math.abs(building.position.z) > 10) {
-                    posFound = true;
+        for (let i = 0; i < gridSize; i++) {
+            for (let j = 0; j < gridSize; j++) {
+                const blockX = (i - halfGrid) * (blockWidth + roadWidth) + offset;
+                const blockZ = (j - halfGrid) * (blockWidth + roadWidth) + offset;
+
+                // For each block, spawn a few buildings
+                const buildingsPerBlock = Math.floor(Math.random() * 4) + 2;
+                for (let k = 0; k < buildingsPerBlock; k++) {
+                    const building = new THREE.Mesh(buildingGeometry.clone(), buildingMaterial.clone());
+
+                    // Random size
+                    building.scale.x = Math.random() * (blockWidth / 3) + 8;
+                    building.scale.z = Math.random() * (blockWidth / 3) + 8;
+                    building.scale.y = Math.random() * 40 + 15;
+
+                    // Random position within the block
+                    const maxOffset = blockWidth / 2 - Math.max(building.scale.x, building.scale.z) / 2;
+                    const offsetX = (Math.random() - 0.5) * 2 * maxOffset;
+                    const offsetZ = (Math.random() - 0.5) * 2 * maxOffset;
+                    building.position.set(blockX + offsetX, building.scale.y / 2, blockZ + offsetZ);
+
+                    building.castShadow = true;
+                    building.receiveShadow = true;
+
+                    scene.add(building);
+                    buildings.push(building);
                 }
             }
-            
-            building.position.y = building.scale.y / 2; // Sit on the ground
-            
-            building.castShadow = true;
-            building.receiveShadow = true;
-
-            scene.add(building);
-            buildings.push(building);
         }
+
+
 
         // --- CONTROLS ---
         const keys = {};
@@ -172,10 +206,10 @@
             carBox.setFromObject(car);
             for (const box of buildingBoxes) {
                 if (carBox.intersectsBox(box)) {
-                    return true;
+                    return box; // Return the building's box
                 }
             }
-            return false;
+            return null; // No collision
         }
 
         // --- GAME LOOP ---
@@ -233,7 +267,7 @@
             camera.lookAt(car.position);
 
             // Render the scene
-            renderer.render(scene, camera);
+            composer.render();
         }
 
         // --- RESIZE HANDLING ---
@@ -241,6 +275,7 @@
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
         });
 
         // Start the game loop
